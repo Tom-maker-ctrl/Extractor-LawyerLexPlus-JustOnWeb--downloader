@@ -28,15 +28,15 @@ jobs:
 
       - name: Build Windows EXE
         run: |
-          python -m PyInstaller --noconfirm --onefile --windowed ^
-            --name "StrafdossierDownloader" ^
-            --add-data "index.html;." ^
-            --add-data "mobile_app.html;." ^
-            --hidden-import "uvicorn.logging" ^
-            --hidden-import "uvicorn.loops.auto" ^
-            --hidden-import "uvicorn.protocols.http.auto" ^
-            --hidden-import "uvicorn.protocols.websockets.auto" ^
-            --hidden-import "uvicorn.lifespan.on" ^
+          python -m PyInstaller --noconfirm --onefile --windowed `
+            --name "StrafdossierDownloader" `
+            --add-data "index.html;." `
+            --add-data "mobile_app.html;." `
+            --hidden-import "uvicorn.logging" `
+            --hidden-import "uvicorn.loops.auto" `
+            --hidden-import "uvicorn.protocols.http.auto" `
+            --hidden-import "uvicorn.protocols.websockets.auto" `
+            --hidden-import "uvicorn.lifespan.on" `
             backend_service.py
 
       - name: Package Windows artifact
