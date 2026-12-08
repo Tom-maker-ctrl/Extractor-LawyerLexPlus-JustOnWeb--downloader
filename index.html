@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Strafdossier Downloader — Windows, macOS & Smartphone</title>
+  <style>
+    body { font-family: system-ui, -apple-system, sans-serif; margin: 16px; background: #f5f7fa; color: #1f2937; max-width: 960px; margin-inline: auto; }
+    .card { background: #fff; border-radius: 12px; padding: 16px; margin-bottom: 14px; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+    button, .btn-link { display: inline-block; padding: 10px 14px; border: 0; border-radius: 8px; cursor: pointer; font-weight: 600; margin-right: 8px; margin-top: 6px; text-decoration: none; font-size: 14px; }
+    .primary { background: #1d4ed8; color: #fff; }
+    .success { background: #15803d; color: #fff; }
+    .danger { background: #dc2626; color: #fff; }
+    .secondary { background: #e5e7eb; color: #111827; }
+    input[type="text"] { width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; box-sizing: border-box; margin-top: 6px; }
+    pre { background: #0f172a; color: #e2e8f0; padding: 12px; border-radius: 8px; max-height: 220px; overflow: auto; font-size: 12px; }
+    .doc-item { font-size: 13px; padding: 5px 0; border-bottom: 1px solid #f1f5f9; }
+    .badge { display: inline-block; padding: 4px 10px; border-radius: 999px; font-size: 12px; background: #e0e7ff; color: #1e40af; margin-top: 6px; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>1. Connexion & Contrôle (PC & Smartphone)</h2>
+    <div id="statusText">Vérification...</div>
+    <div id="mobileUrl" class="badge">URL Smartphone (/mobile) : chargement...</div><br/>
+    <button class="secondary" onclick="api('/chrome/launch', 'POST')">Ouvrir Chrome (PC)</button>
+    <button class="primary" onclick="analyze()">Analyser le dossier</button>
+    <button class="danger" onclick="api('/stop', 'POST')">Stop</button>
+    <a class="btn-link secondary" href="/mobile" target="_blank">Aperçu interface Mobile</a>
+  </div>
+
+  <div class="card">
+    <h2>2. Sélection & Téléchargement</h2>
+    <label>Dossier de destination sur le PC :</label>
+    <input type="text" id="outDir" value="" placeholder="Par défaut : ~/Desktop/JustOnWeb_PDF" />
+    <div>
+      <button class="primary" onclick="startDownload()">Télécharger les PDF</button>
+      <a class="btn-link success" href="/download-zip">Télécharger le .ZIP (Mobile / PC)</a>
+      <a class="btn-link secondary" href="/report">Rapport CSV</a>
+    </div>
+    <div style="margin-top:10px;">
+      <button class="secondary" onclick="toggleAll(true)">Tout cocher</button>
+      <button class="secondary" onclick="toggleAll(false)">Tout décocher</button>
+    </div>
+    <div id="docList" style="margin-top:12px; max-height:280px; overflow:auto;"></div>
+  </div>
+
+  <div class="card">
+    <h3>Journal en direct</h3>
+    <pre id="logBox"></pre>
+  </div>
+
+  <script>
+    const API = location.origin.startsWith("http") ? location.origin : "http://127.0.0.1:8000";
+    let analyzedDocs = [];
+
+    function log(msg) {
+      const box = document.getElementById("logBox");
+      box.textContent += `[${new Date().toLocaleTimeString()}] ${msg}
+`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function api(path, method = "GET", body = null) {
+      try {
+        const res = await fetch(API + path, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: body ? JSON.stringify(body) : null
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Erreur API");
+        return data;
+      } catch (err) {
+        log("Erreur : " + err.message);
+        throw err;
+      }
+    }
+
+    async function refreshStatus() {
+      try {
+        const s = await api("/status");
+        document.getElementById("statusText").textContent =
+          `Chrome debug : ${s.chrome ? "OK" : "Non"} | JustConsult : ${s.justconsult ? "OK" : "Non"} | Dossier ouvert : ${s.dossier_open ? s.dossier_key : "Non"}`;
+        document.getElementById("mobileUrl").textContent = `Ouvrir sur Smartphone : ${s.mobile_url}`;
+      } catch (e) {
+        document.getElementById("statusText").textContent = "Agent hors ligne (" + e.message + ")";
+      }
+    }
+
+    async function analyze() {
+      log("Analyse de l'arborescence JustConsult...");
+      const data = await api("/analyze", "POST");
+      analyzedDocs = data.documents || [];
+      renderDocs();
+      log(`Analyse terminée : ${analyzedDocs.length} documents détectés.`);
+    }
+
+    function renderDocs() {
+      const container = document.getElementById("docList");
+      container.innerHTML = "";
+      analyzedDocs.forEach((d, i) => {
+        const div = document.createElement("div");
+        div.className = "doc-item";
+        div.innerHTML = `<label><input type="checkbox" class="doc-chk" data-idx="${i}" checked /> [${d.folders.join(" > ")}] <b>${d.name}</b></label>`;
+        container.appendChild(div);
+      });
+    }
+
+    function toggleAll(val) {
+      document.querySelectorAll(".doc-chk").forEach(el => el.checked = val);
+    }
+
+    async function startDownload() {
+      const indices = Array.from(document.querySelectorAll(".doc-chk:checked")).map(el => Number(el.dataset.idx));
+      const docs = indices.map(i => analyzedDocs[i]).filter(Boolean);
+      if (!docs.length) {
+        log("Aucun document sélectionné. Cliquez d'abord sur 'Analyser le dossier'.");
+        return;
+      }
+      const outDir = document.getElementById("outDir").value.trim();
+      log(`Téléchargement de ${docs.length} document(s)...`);
+      const res = await api("/download", "POST", { documents: docs, output_dir: outDir || undefined });
+      log(`Terminé : ${res.success} téléchargés, ${res.skipped} existants, ${res.failed} échecs. Bouton .ZIP prêt.`);
+    }
+
+    const es = new EventSource(API + "/events");
+    es.onmessage = (ev) => {
+      const m = JSON.parse(ev.data);
+      log(`${m.event}: ${JSON.stringify(m.payload)}`);
+    };
+
+    refreshStatus();
+    setInterval(refreshStatus, 3000);
+  </script>
+</body>
+</html>

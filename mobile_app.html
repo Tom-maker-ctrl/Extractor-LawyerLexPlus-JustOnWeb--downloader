@@ -1,0 +1,275 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>Strafdossier Mobile</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, sans-serif;
+      margin: 0;
+      padding: 14px;
+      background: #0f172a;
+      color: #f8fafc;
+    }
+    .app-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+    }
+    .app-header h1 { font-size: 18px; margin: 0; }
+    .pill {
+      font-size: 12px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #1e293b;
+      color: #93c5fd;
+    }
+    .card {
+      background: #1e293b;
+      border-radius: 14px;
+      padding: 14px;
+      margin-bottom: 12px;
+      border: 1px solid #334155;
+    }
+    .card h2 { font-size: 15px; margin: 0 0 8px 0; color: #e2e8f0; }
+    label.field-label { font-size: 12px; color: #cbd5e1; display: block; margin-top: 8px; }
+    input[type="text"] {
+      width: 100%;
+      padding: 11px 12px;
+      margin-top: 4px;
+      border-radius: 10px;
+      border: 1px solid #475569;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 14px;
+    }
+    .grid-btns {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+      margin-top: 10px;
+    }
+    button, a.action-link {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      padding: 13px 12px;
+      border: 0;
+      border-radius: 11px;
+      font-size: 14px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .btn-primary { background: #2563eb; color: #fff; }
+    .btn-success { background: #16a34a; color: #fff; }
+    .btn-danger { background: #dc2626; color: #fff; }
+    .btn-neutral { background: #334155; color: #f1f5f9; }
+    .full { grid-column: 1 / -1; }
+    .status-line { font-size: 13px; color: #cbd5e1; line-height: 1.5; }
+    .doc-list {
+      margin-top: 10px;
+      max-height: 240px;
+      overflow-y: auto;
+      background: #0f172a;
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .doc-row {
+      padding: 7px 2px;
+      border-bottom: 1px solid #1e293b;
+      font-size: 13px;
+    }
+    .doc-row:last-child { border-bottom: none; }
+    .doc-folder { color: #94a3b8; font-size: 11px; display: block; }
+    pre.log {
+      background: #020617;
+      color: #a7f3d0;
+      padding: 10px;
+      border-radius: 10px;
+      font-size: 12px;
+      max-height: 170px;
+      overflow-y: auto;
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+  </style>
+</head>
+<body>
+  <div class="app-header">
+    <h1>Strafdossier Mobile</h1>
+    <span id="connBadge" class="pill">Connexion...</span>
+  </div>
+
+  <div class="card">
+    <h2>1. Hôte PC / Mac (Agent actif)</h2>
+    <label class="field-label" for="hostInput">Adresse de l'agent (ex. http://192.168.192.92:8000)</label>
+    <input type="text" id="hostInput" />
+    <div id="statusText" class="status-line" style="margin-top:8px;">Vérification du statut...</div>
+    <div class="grid-btns">
+      <button class="btn-neutral" onclick="api('/chrome/launch', 'POST')">Ouvrir Chrome</button>
+      <button class="btn-danger" onclick="api('/stop', 'POST')">Stop</button>
+      <button class="btn-primary full" onclick="analyze()">Analyser le dossier</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>2. Dossiers & Téléchargement</h2>
+    <label class="field-label" for="outInput">Dossier cible sur le PC/Mac</label>
+    <input type="text" id="outInput" placeholder="Par défaut : ~/Desktop/JustOnWeb_PDF" />
+
+    <div class="grid-btns">
+      <button class="btn-neutral" onclick="setAllChecks(true)">Tout cocher</button>
+      <button class="btn-neutral" onclick="setAllChecks(false)">Tout décocher</button>
+      <button class="btn-primary full" onclick="startDownload()">Télécharger les PDF</button>
+      <a id="zipLink" class="btn-success" href="#" onclick="return goDownload('/download-zip')">Récupérer .ZIP</a>
+      <a id="csvLink" class="btn-neutral" href="#" onclick="return goDownload('/report')">Rapport CSV</a>
+    </div>
+
+    <div id="docList" class="doc-list">Aucun document analysé pour l'instant.</div>
+  </div>
+
+  <div class="card">
+    <h2>3. Suivi en direct</h2>
+    <pre id="logBox" class="log"></pre>
+  </div>
+
+  <script>
+    const STORAGE_HOST_KEY = "strafdossier_mobile_host";
+    const hostInput = document.getElementById("hostInput");
+    const defaultHost = location.origin.startsWith("http") ? location.origin : "http://192.168.192.92:8000";
+    hostInput.value = localStorage.getItem(STORAGE_HOST_KEY) || defaultHost;
+
+    let docs = [];
+    let es = null;
+
+    function getBaseUrl() {
+      const val = hostInput.value.trim().replace(/\/+$/, "");
+      localStorage.setItem(STORAGE_HOST_KEY, val);
+      return val;
+    }
+
+    function log(msg) {
+      const box = document.getElementById("logBox");
+      box.textContent += `[${new Date().toLocaleTimeString()}] ${msg}
+`;
+      box.scrollTop = box.scrollHeight;
+    }
+
+    async function api(path, method = "GET", body = null) {
+      const base = getBaseUrl();
+      try {
+        const res = await fetch(base + path, {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: body ? JSON.stringify(body) : null
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Erreur serveur");
+        return data;
+      } catch (err) {
+        log("Erreur : " + err.message);
+        throw err;
+      }
+    }
+
+    function goDownload(path) {
+      window.open(getBaseUrl() + path, "_blank");
+      return false;
+    }
+
+    async function refreshStatus() {
+      const badge = document.getElementById("connBadge");
+      const stEl = document.getElementById("statusText");
+      try {
+        const s = await api("/status");
+        badge.textContent = "Connecté";
+        badge.style.color = "#86efac";
+        stEl.textContent =
+          `Chrome debug : ${s.chrome ? "OK" : "Non"} · JustConsult : ${s.justconsult ? "OK" : "Non"} · Dossier : ${s.dossier_open ? s.dossier_key : "Non"}`;
+      } catch (e) {
+        badge.textContent = "Hors ligne";
+        badge.style.color = "#fca5a5";
+        stEl.textContent = "Agent inaccessible. Vérifiez que l'application tourne sur le PC/Mac et que l'IP est bonne.";
+      }
+    }
+
+    function renderDocs() {
+      const box = document.getElementById("docList");
+      if (!docs.length) {
+        box.textContent = "Aucun document trouvé.";
+        return;
+      }
+      box.innerHTML = "";
+      docs.forEach((d, idx) => {
+        const row = document.createElement("div");
+        row.className = "doc-row";
+        row.innerHTML = `
+          <label>
+            <input type="checkbox" class="chk" data-idx="${idx}" checked />
+            <span class="doc-folder">${(d.folders || []).join(" > ")}</span>
+            <strong>${d.name}</strong>
+          </label>`;
+        box.appendChild(row);
+      });
+    }
+
+    function setAllChecks(checked) {
+      document.querySelectorAll(".chk").forEach(el => { el.checked = checked; });
+    }
+
+    async function analyze() {
+      log("Analyse de l'arborescence en cours...");
+      const res = await api("/analyze", "POST");
+      docs = res.documents || [];
+      renderDocs();
+      log(`Analyse terminée : ${docs.length} document(s).`);
+    }
+
+    async function startDownload() {
+      const selected = Array.from(document.querySelectorAll(".chk:checked"))
+        .map(el => docs[Number(el.dataset.idx)])
+        .filter(Boolean);
+      if (!selected.length) {
+        log("Aucun document sélectionné. Cliquez d'abord sur 'Analyser le dossier'.");
+        return;
+      }
+      const outDir = document.getElementById("outInput").value.trim();
+      log(`Téléchargement de ${selected.length} document(s)...`);
+      const res = await api("/download", "POST", {
+        documents: selected,
+        output_dir: outDir || undefined
+      });
+      log(`Terminé : ${res.success} téléchargés, ${res.skipped} existants, ${res.failed} échecs.`);
+    }
+
+    function connectEvents() {
+      if (es) es.close();
+      es = new EventSource(getBaseUrl() + "/events");
+      es.onmessage = (ev) => {
+        try {
+          const m = JSON.parse(ev.data);
+          log(`${m.event}: ${JSON.stringify(m.payload)}`);
+        } catch (_) {}
+      };
+    }
+
+    hostInput.addEventListener("change", () => {
+      refreshStatus();
+      connectEvents();
+    });
+
+    refreshStatus();
+    connectEvents();
+    setInterval(refreshStatus, 4000);
+  </script>
+</body>
+</html>
